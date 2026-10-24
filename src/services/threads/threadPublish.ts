@@ -8,11 +8,13 @@
  *
  * Gift wraps are signed with one-time keys inside giftWrap.ts, never the
  * user's signer. The signer is needed only by publishKeyHandoffViaSigner, for
- * the hand-off's mailbox tag.
+ * the hand-off's mailbox tag, and by the gate yes: the event INSIDE its wrap
+ * must be signed by the user's own key, because that signature is the approval.
  */
 
 import type { SignerInterface } from '@cloistr/auth';
 import { wrapThreadMessageWithKey, wrapKeyHandoffWithKey, wrapKeyHandoffInBucket } from './giftWrap';
+import { signGateYes, wrapGateYes, type GateYesSigner } from './gateRequest';
 import { publishWrap, type WrapPublishOptions } from './wrapRelay';
 import { getWindowId } from './bucketCrypto';
 import { signerEcdhTag } from './signerEcdh';
@@ -75,5 +77,20 @@ export async function publishKeyHandoffViaSigner(
   }
 
   const { event, oneTimeSk } = wrapKeyHandoffInBucket(threadId, threadSecretHex, granterPubkey, memberPubkey, bucket, now);
+  await publishWrap(event, oneTimeSk, opts);
+}
+
+/**
+ * Answer a kit gate request with the user's own signed yes (see gateRequest.ts).
+ * Throws if the signer's reply does not check out or no relay takes the wrap.
+ */
+export async function publishGateYes(
+  signer: GateYesSigner,
+  requestId: string,
+  threadSecretHex: string,
+  opts: ThreadPublishOptions = {},
+): Promise<void> {
+  const yes = await signGateYes(signer, requestId, opts.nowSec);
+  const { event, oneTimeSk } = wrapGateYes(yes, threadSecretHex, opts.nowSec);
   await publishWrap(event, oneTimeSk, opts);
 }
