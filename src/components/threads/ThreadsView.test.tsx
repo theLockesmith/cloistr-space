@@ -10,6 +10,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import type { PublicThreadItem, StandaloneThread } from '@/services/threads';
 import { shortNpub } from './sealedParts';
+import { finalizeEvent, getPublicKey } from 'nostr-tools';
+import { hexToBytes } from 'nostr-tools/utils';
+import { ThreadKeyStore } from '@/services/threads/threadKeyStore';
+import { tryUnwrapMessage } from '@/services/threads/giftWrap';
+import { acceptWrapped, type StandaloneMessage } from '@/services/threads/standaloneThreads';
+import gateFx from '@/services/threads/__fixtures__/kitGateRequest.json';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -28,6 +34,8 @@ const createPublicThread = vi.fn();
 const replyToPublicThread = vi.fn();
 const archivePublicThread = vi.fn();
 const sendMessage = vi.fn();
+const sendGateYes = vi.fn();
+const authState = vi.hoisted(() => ({ signer: null as unknown, pubkey: 'a'.repeat(64) }));
 const fakeSigner = { getPublicKey: async () => ME };
 const fakeRelay = {};
 
@@ -65,7 +73,7 @@ vi.mock('@/services/threads', async () => {
     replyToPublicThread: (...a: unknown[]) => replyToPublicThread(...a),
     archivePublicThread: (...a: unknown[]) => archivePublicThread(...a),
     useThreadKeyStore: () => ({ exportHex: (pk: string) => (pk === THREAD_PK ? 'd'.repeat(64) : undefined) }),
-    useBucketWriter: () => ({ sendMessage, canPublish: true }),
+    useBucketWriter: () => ({ sendMessage, sendGateYes, canPublish: true }),
   };
 });
 
@@ -81,11 +89,11 @@ vi.mock('@/services/threads/pendingKeyOffers', () => ({
 let pendingKeyWraps: { eventId: string; senderPubkey: string }[] = [];
 
 vi.mock('@/components/auth/AuthProvider', () => ({
-  useAuth: () => ({ signer: null }),
+  useAuth: () => ({ signer: authState.signer }),
 }));
 
 vi.mock('@/stores/authStore', () => ({
-  useAuthStore: () => ({ pubkey: ME }),
+  useAuthStore: () => ({ pubkey: authState.pubkey }),
 }));
 
 const { ThreadsView } = await import('./ThreadsView');
@@ -170,6 +178,9 @@ beforeEach(() => {
   replyToPublicThread.mockReset();
   archivePublicThread.mockReset();
   sendMessage.mockReset();
+  sendGateYes.mockReset();
+  authState.signer = null;
+  authState.pubkey = ME;
 });
 
 // ---------------------------------------------------------------------------
@@ -465,5 +476,131 @@ describe('ThreadsView key offers', () => {
     pendingKeyWraps = [{ eventId: 'e1', senderPubkey: OTHER }];
     render(<ThreadsView />);
     expect(screen.getByRole('alert')).toHaveTextContent('not a sender Space knows to trust');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Kit gate requests: the operator answers yes from a private thread
+// ---------------------------------------------------------------------------
+//
+// The request is the kit's own (kitGateRequest.json, built by the kit's code),
+// unpacked by the real acceptWrapped. The yes is sent by sendGateYes, which has
+// the user's own signer sign it; gateRequest.test.ts has the kit's gate judge it.
+
+describe('ThreadsView gate requests', () => {
+  const OPERATOR_SK = hexToBytes('66'.repeat(32));
+  const OPERATOR_PK = getPublicKey(OPERATOR_SK);
+  const FX_THREAD_SK = hexToBytes('11'.repeat(32));
+  const YES_BUTTON = { name: /yes, let this change through/i };
+
+  function fxStore() {
+    const store = new ThreadKeyStore();
+    store.set(gateFx.keys.threadPk, FX_THREAD_SK);
+    return store;
+  }
+  const ctx = () => ({ keyStore: fxStore(), threadIds: new Map([[gateFx.keys.threadPk, 'Fleet']]) });
+
+  // Shown as the thread the mocked key store holds, so the Yes can find its key.
+  const asOurs = (m: StandaloneMessage): StandaloneMessage => ({ ...m, threadKey: `sealed:${THREAD_PK}`, title: 'Fleet' });
+
+  function requestMessage(): StandaloneMessage {
+    return asOurs(acceptWrapped(tryUnwrapMessage(gateFx.wrap, fxStore())!, ctx())!);
+  }
+
+  function messageSaying(plaintext: string, id: string): StandaloneMessage {
+    const opened = { ...tryUnwrapMessage(gateFx.wrap, fxStore())!, wrapId: id, plaintext, createdAt: 2_000_000_000 };
+    return asOurs(acceptWrapped(opened, ctx())!);
+  }
+
+  function signedYes(sk: Uint8Array) {
+    return finalizeEvent({ kind: 1111, content: 'yes', tags: [['e', gateFx.request.id]], created_at: 2_000_000_000 }, sk);
+  }
+
+  function openThread(messages: StandaloneMessage[]) {
+    privateFixtures = [{ ...priv({ title: 'Fleet', at: 200 }), messages }];
+    render(<ThreadsView />);
+    fireEvent.click(screen.getByText('Fleet'));
+  }
+
+  it("shows the request's own signed text and sends your signed yes, never composer text", async () => {
+    authState.signer = { getPublicKey: async () => OPERATOR_PK };
+    sendGateYes.mockResolvedValue(undefined);
+    openThread([requestMessage()]);
+
+    // Exactly the text the request's id covers, line breaks and all.
+    expect(screen.getByText((_c, el) => el?.tagName === 'P' && el.textContent === gateFx.request.content)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', YES_BUTTON));
+
+    await waitFor(() => expect(sendGateYes).toHaveBeenCalledWith(authState.signer, gateFx.request.id, 'd'.repeat(64)));
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(await screen.findByText(/signed yes sent/i)).toBeInTheDocument();
+  });
+
+  it('says why it cannot answer when there is no signer', () => {
+    openThread([requestMessage()]);
+    expect(screen.getByRole('button', YES_BUTTON)).toBeDisabled();
+    expect(screen.getByText(/sign in with your own key/i)).toBeInTheDocument();
+  });
+
+  it('shows the error and keeps the button when the yes could not be sent', async () => {
+    authState.signer = { getPublicKey: async () => OPERATOR_PK };
+    sendGateYes.mockRejectedValue(new Error('Your signer returned a reply that does not verify.'));
+    openThread([requestMessage()]);
+
+    fireEvent.click(screen.getByRole('button', YES_BUTTON));
+    expect(await screen.findByText(/does not verify/)).toBeInTheDocument();
+    expect(screen.getByRole('button', YES_BUTTON)).toBeEnabled();
+  });
+
+  it('once your signed yes is in the thread, says so instead of asking again', () => {
+    authState.signer = { getPublicKey: async () => OPERATOR_PK };
+    authState.pubkey = OPERATOR_PK;
+    openThread([requestMessage(), messageSaying(JSON.stringify(signedYes(OPERATOR_SK)), 'yes-wrap')]);
+
+    expect(screen.queryByRole('button', YES_BUTTON)).toBeNull();
+    expect(screen.getByText(/you sent a signed yes/i)).toBeInTheDocument();
+    // The yes reads as what it is, not as raw event JSON.
+    expect(screen.getByText(/^Signed yes to request/)).toBeInTheDocument();
+    expect(screen.queryByText(/"sig"/)).toBeNull();
+  });
+
+  it('a yes you sent does not read as sent by the next account signed in', async () => {
+    authState.signer = { getPublicKey: async () => OPERATOR_PK };
+    authState.pubkey = OPERATOR_PK;
+    sendGateYes.mockResolvedValue(undefined);
+    privateFixtures = [{ ...priv({ title: 'Fleet', at: 200 }), messages: [requestMessage()] }];
+    const { rerender } = render(<ThreadsView />);
+    fireEvent.click(screen.getByText('Fleet'));
+    fireEvent.click(screen.getByRole('button', YES_BUTTON));
+    expect(await screen.findByText(/signed yes sent/i)).toBeInTheDocument();
+
+    authState.pubkey = OTHER;
+    rerender(<ThreadsView />);
+    expect(screen.queryByText(/signed yes sent/i)).toBeNull();
+    expect(screen.getByRole('button', YES_BUTTON)).toBeEnabled();
+  });
+
+  it("someone else's signed yes does not hide your button", () => {
+    authState.signer = { getPublicKey: async () => OPERATOR_PK };
+    authState.pubkey = OPERATOR_PK;
+    openThread([requestMessage(), messageSaying(JSON.stringify(signedYes(hexToBytes('77'.repeat(32)))), 'other-yes')]);
+    expect(screen.getByRole('button', YES_BUTTON)).toBeEnabled();
+  });
+
+  it('a "yes" nobody signed does not count as an answer', () => {
+    authState.signer = { getPublicKey: async () => OPERATOR_PK };
+    authState.pubkey = OPERATOR_PK;
+    openThread([requestMessage(), messageSaying('yes', 'plain-yes')]);
+    expect(screen.getByRole('button', YES_BUTTON)).toBeEnabled();
+  });
+
+  it('a request whose signed text was altered is not offered for a yes', () => {
+    authState.signer = { getPublicKey: async () => OPERATOR_PK };
+    const original = tryUnwrapMessage(gateFx.wrap, fxStore())!;
+    const env = JSON.parse(original.plaintext);
+    env.grant_request = { ...env.grant_request, content: 'something else entirely' };
+    openThread([messageSaying(JSON.stringify(env), 'tampered')]);
+    expect(screen.queryByRole('button', YES_BUTTON)).toBeNull();
+    expect(screen.queryByText('something else entirely')).toBeNull();
   });
 });
