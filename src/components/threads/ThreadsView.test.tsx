@@ -564,6 +564,22 @@ describe('ThreadsView gate requests', () => {
     expect(screen.queryByText(/"sig"/)).toBeNull();
   });
 
+  it('a yes you sent does not read as sent by the next account signed in', async () => {
+    authState.signer = { getPublicKey: async () => OPERATOR_PK };
+    authState.pubkey = OPERATOR_PK;
+    sendGateYes.mockResolvedValue(undefined);
+    privateFixtures = [{ ...priv({ title: 'Fleet', at: 200 }), messages: [requestMessage()] }];
+    const { rerender } = render(<ThreadsView />);
+    fireEvent.click(screen.getByText('Fleet'));
+    fireEvent.click(screen.getByRole('button', YES_BUTTON));
+    expect(await screen.findByText(/signed yes sent/i)).toBeInTheDocument();
+
+    authState.pubkey = OTHER;
+    rerender(<ThreadsView />);
+    expect(screen.queryByText(/signed yes sent/i)).toBeNull();
+    expect(screen.getByRole('button', YES_BUTTON)).toBeEnabled();
+  });
+
   it("someone else's signed yes does not hide your button", () => {
     authState.signer = { getPublicKey: async () => OPERATOR_PK };
     authState.pubkey = OPERATOR_PK;

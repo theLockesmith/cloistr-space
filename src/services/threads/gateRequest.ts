@@ -44,6 +44,9 @@ export interface GateYesSigner {
   signEvent(event: UnsignedEvent): Promise<Event>;
 }
 
+/** What the kit counts as a yes (grant_request._is_yes). Space itself always sends "yes". */
+const KIT_YES = /^y(es)?[.!]*$/i;
+
 const EVENT_FIELDS = ['id', 'pubkey', 'created_at', 'kind', 'tags', 'content', 'sig'] as const;
 
 /** A complete, correctly signed event with every field the kit checks; else null. */
@@ -96,7 +99,7 @@ export function parseGateYes(plaintext: string): { requestId: string; signer: st
     return null;
   }
   const ev = asSignedEvent(parsed);
-  if (!ev || ev.kind !== GATE_REQUEST_KIND || ev.content !== 'yes') return null;
+  if (!ev || ev.kind !== GATE_REQUEST_KIND || !KIT_YES.test(ev.content.trim())) return null;
   const requestId = firstTag(ev, 'e');
   return requestId ? { requestId, signer: ev.pubkey } : null;
 }
@@ -116,8 +119,9 @@ export async function signGateYes(signer: GateYesSigner, requestId: string, nowS
     created_at: nowSec ?? Math.floor(Date.now() / 1000),
     pubkey,
   };
-  const signed = await signer.signEvent(unsigned);
-  if (!asSignedEvent(signed)) throw new Error('Your signer returned a reply that does not verify.');
+  // From here on only the checked copy is used, never the signer's own object.
+  const signed = asSignedEvent(await signer.signEvent(unsigned));
+  if (!signed) throw new Error('Your signer returned a reply that does not verify.');
   if (signed.pubkey !== pubkey) throw new Error('Your signer signed as a different key than the one signed in.');
   if (signed.id !== getEventHash(unsigned)) throw new Error('Your signer changed the reply before signing it.');
   return signed;

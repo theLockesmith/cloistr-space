@@ -251,3 +251,21 @@ describe.skipIf(!kitHere)('the kit, on each precision', () => {
   }, 60_000);
 });
 
+
+describe('after review of the port', () => {
+  it('recognises every form of yes the kit accepts, and nothing else', () => {
+    const say = (content: string) =>
+      parseGateYes(JSON.stringify(finalizeEvent({ kind: 1111, content, tags: [['e', fx.request.id]], created_at: 1_790_000_000 }, OPERATOR_SK)));
+    for (const c of ['yes', 'Y!', 'YES.', 'y']) expect(say(c)?.requestId, c).toBe(fx.request.id);
+    for (const c of ['yes please', 'no', '']) expect(say(c), c).toBeNull();
+  });
+
+  it('hands on the checked copy, not the object the signer returned', async () => {
+    const signer = operatorSigner();
+    const yes = await signGateYes(
+      { getPublicKey: () => signer.getPublicKey(), signEvent: async (e) => ({ ...(await signer.signEvent(e)), extra: 'x' }) as Event },
+      fx.request.id,
+    );
+    expect(Object.keys(yes).sort()).toEqual(['content', 'created_at', 'id', 'kind', 'pubkey', 'sig', 'tags']);
+  });
+});

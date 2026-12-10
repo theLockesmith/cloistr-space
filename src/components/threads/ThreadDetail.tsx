@@ -198,7 +198,7 @@ export function PrivateThreadDetail({ thread, onBack }: { thread: StandaloneThre
       ),
     [thread.messages, pubkey],
   );
-  const gate: GateContext = { answeredByMe, signer, threadPk };
+  const gate: GateContext = { answeredByMe, signer, threadPk, pubkey };
 
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -283,6 +283,7 @@ interface GateContext {
   answeredByMe: Set<string>;
   signer: GateYesSigner | null;
   threadPk: string;
+  pubkey: string | null;
 }
 
 function SealedReplyTree({ node, gate }: { node: MessageNode; gate: GateContext }) {
@@ -299,6 +300,8 @@ function SealedReplyTree({ node, gate }: { node: MessageNode; gate: GateContext 
       >
         {request && (
           <GateRequestCard
+            // Per account: one key's "sent" must not show for the next key signed in.
+            key={gate.pubkey ?? 'signed-out'}
             request={request}
             answered={gate.answeredByMe.has(request.id)}
             signer={gate.signer}
