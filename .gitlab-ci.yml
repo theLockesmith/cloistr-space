@@ -157,7 +157,17 @@ smoke-test:
   extends: .smoke-test
   needs: ["build"]
   variables:
-    # @cloistr/ui takes baseDomain from config, else from a *.cloistr.xyz
-    # hostname. The smoke container is reached as appundertest, so give it, to
-    # match the image's other defaults. Job variables reach the container.
-    CLOISTR_BASE_DOMAIN: "cloistr.xyz"
+    # The image has no addresses of its own, so give the smoke container
+    # staging's, as a deployment would. Job variables reach the container.
+    CLOISTR_RELAY_URL: "wss://relay.staging.cloistr.xyz"
+    CLOISTR_SIGNER_URL: "https://signer.staging.cloistr.xyz"
+    CLOISTR_BLOSSOM_URL: "https://files.staging.cloistr.xyz"
+    CLOISTR_DISCOVERY_URL: "https://discover.staging.cloistr.xyz"
+    CLOISTR_APP_URL: "https://space.staging.cloistr.xyz"
+    CLOISTR_STASH_URL: "https://stash.staging.cloistr.xyz"
+    CLOISTR_TASKS_URL: "https://tasks.staging.cloistr.xyz"
+    CLOISTR_DOCS_URL: "https://docs.staging.cloistr.xyz"
+    CLOISTR_DOCS_API_URL: "https://docs-api.staging.cloistr.xyz"
+    CLOISTR_ENVIRONMENT: "staging"
+    # Deployments derive this from their hostname; appundertest cannot.
+    CLOISTR_BASE_DOMAIN: "staging.cloistr.xyz"

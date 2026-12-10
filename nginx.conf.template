@@ -11,7 +11,7 @@ server {
     # Runtime service configuration, written from CLOISTR_* environment
     # variables when the container starts (the base image runs envsubst over
     # /etc/nginx/templates). One image serves production and staging; with no
-    # variables set the Dockerfile's production defaults apply.
+    # variables set every value is empty and Space refuses to start.
     #
     # Exact match (`location =`) on purpose: it outranks the regex below that
     # gives every .js a one-year immutable cache. A prefix match would not, and
