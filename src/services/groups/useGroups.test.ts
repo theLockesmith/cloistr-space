@@ -230,23 +230,31 @@ describe('useGroups adminPubkeys for a plain member', () => {
       sk,
     );
 
+  const metadata = (sk: Uint8Array, extra: string[][] = [], created_at = 1000, groupId = id) =>
+    finalizeEvent({ kind: 39000, created_at, content: '', tags: [['d', groupId], ['name', 'Proj'], ...extra] }, sk);
+
   /**
    * Sign in as the member, join the group, and answer by-id queries the way a
    * relay would: each stored event goes only to a query whose filters match it.
    */
-  async function joinedWith(stored: ReturnType<typeof adminList>[], groupId = id) {
+  async function joinedWith(
+    stored: ReturnType<typeof adminList>[],
+    groupId = id,
+    groupMetadata = [metadata(ownerSk, [], 1000, groupId)],
+  ) {
     me = member;
     const { result } = renderHook(() => useGroups({ autoSubscribe: true }));
     await act(async () => { vi.advanceTimersByTime(0); });
     act(() => capturedStream!.handlers.onEvent(memberEvent(groupId, member, owner)));
     act(() => {
       for (const { filters, handlers } of [...capturedOnce]) {
-        for (const event of [metadataEvent(groupId, owner, 'Proj'), ...stored]) {
-          const asked = (filters as { kinds: number[]; '#d': string[] }[]).some(
-            (f) => f.kinds.includes(event.kind) && f['#d'].includes(groupId),
-          );
-          if (asked) handlers.onEvent(event);
-        }
+        // Newest first, honouring `limit`, as a relay does.
+        const events = [...groupMetadata, ...stored];
+        const answers = (filters as { kinds: number[]; '#d': string[]; limit?: number }[]).flatMap((f) => {
+          const hits = events.filter((e) => f.kinds.includes(e.kind) && f['#d'].includes(groupId));
+          return f.limit ? hits.sort((a, b) => b.created_at - a.created_at).slice(0, f.limit) : hits;
+        });
+        answers.forEach((event) => handlers.onEvent(event));
       }
     });
     const group = result.current.groups.find((g) => g.group.identifier === groupId);
@@ -278,6 +286,28 @@ describe('useGroups adminPubkeys for a plain member', () => {
   it.each(['newest first', 'oldest first'])('drops an admin the owner has since removed (%s)', async (order) => {
     const lists = [adminList([owner], 2000), adminList([owner, coAdmin], 1000)];
     expect(await joinedWith(order === 'newest first' ? lists : lists.reverse())).toEqual([owner]);
+  });
+
+  describe('after the owner hands the project to someone else', () => {
+    const successorSk = generateSecretKey();
+    const successor = getPublicKey(successorSk);
+    const transferred = [metadata(ownerSk, [['transfer-to', successor]], 2000), metadata(successorSk, [], 3000)];
+
+    it('follows the new owner\'s list, so an admin they removed is gone', async () => {
+      const lists = [adminList([owner, coAdmin], 1000), adminList([successor], 3000, successorSk)];
+      expect(await joinedWith(lists, id, transferred)).toEqual([successor]);
+      expect(await joinedWith(lists.reverse(), id, transferred.slice().reverse())).toEqual([successor]);
+    });
+
+    it('trusts the new owner, and not the old list, before they publish one', async () => {
+      expect(await joinedWith([adminList([owner, coAdmin])], id, transferred)).toEqual([successor]);
+    });
+
+    it('ignores a transfer the owner did not sign', async () => {
+      const forged = { ...metadata(successorSk, [['transfer-to', successor]], 4000), pubkey: owner };
+      const lists = [adminList([owner]), adminList([successor], 3000, successorSk)];
+      expect(await joinedWith(lists, id, [metadata(ownerSk), forged])).toEqual([owner]);
+    });
   });
 
   it('does not take admins by id for a legacy group, where anyone could have signed the list', async () => {
