@@ -23,6 +23,7 @@
 import { THREAD_KIND } from './threadEvents';
 import { decryptThreadContent, type ThreadKeyStore } from './threadKeyStore';
 import { parseFleetEnvelope } from './fleetEnvelope';
+import { parseGateYes, type GateRequest } from './gateRequest';
 import type { UnwrappedHandoff, UnwrappedMessage } from './giftWrap';
 import { getPublicKey } from 'nostr-tools';
 import { hexToBytes } from 'nostr-tools/utils';
@@ -47,6 +48,30 @@ export interface StandaloneMessage {
   rumorId?: string;
   /** Wrap mode, v2 only: the rumor id of the message this one answers. */
   parentId?: string;
+  /** A kit gate request the envelope carries, only when its id covers its text. */
+  grantRequest?: GateRequest | null;
+  /**
+   * Set when the message's whole text is a signed yes to a gate request: who
+   * signed it, checked, and which request. Never set for a plain typed "yes".
+   */
+  gateYes?: { requestId: string; signer: string } | null;
+}
+
+/** What a message reads as, and the gate facts it carries; see gateRequest.ts. */
+function readable(plaintext: string) {
+  const envelope = parseFleetEnvelope(plaintext);
+  const gateYes = envelope ? null : parseGateYes(plaintext);
+  return {
+    envelope,
+    gateYes,
+    grantRequest: envelope?.grantRequest ?? null,
+    // A signed yes is raw event JSON; say what it is instead of printing it.
+    text: gateYes
+      ? `Signed yes to request ${gateYes.requestId.slice(0, 12)}`
+      : envelope
+        ? envelope.body
+        : plaintext,
+  };
 }
 
 export interface StandaloneThread {
@@ -83,17 +108,19 @@ export function acceptStandalone(event: RawEvent, ctx: { keyStore: ThreadKeyStor
   const plaintext = decryptThreadContent(event.content, sk, event.pubkey);
   if (plaintext === null) return null;
 
-  const envelope = parseFleetEnvelope(plaintext);
+  const { envelope, gateYes, grantRequest, text } = readable(plaintext);
   return {
     id: event.id,
     pubkey: event.pubkey,
     createdAt: event.created_at ?? 0,
     threadKey: `sealed:${threadPk}`,
     title: tag(event, 'd') || envelope?.thread || tag(event, 'subject') || 'Sealed thread',
-    text: envelope ? envelope.body : plaintext,
+    text,
     from: envelope?.from ?? null,
     sealed: true,
     projectId: tag(event, 'h') ?? null,
+    grantRequest,
+    gateYes,
   };
 }
 
@@ -139,7 +166,7 @@ export function acceptWrapped(
   ctx: { keyStore: ThreadKeyStore; threadIds: Map<string, string> }
 ): StandaloneMessage | null {
   if (!ctx.keyStore.has(msg.threadId)) return null;
-  const envelope = parseFleetEnvelope(msg.plaintext);
+  const { envelope, gateYes, grantRequest, text } = readable(msg.plaintext);
   return {
     id: msg.wrapId,
     pubkey: msg.authorHex,
@@ -147,12 +174,14 @@ export function acceptWrapped(
     approxTime: msg.approxTime,
     threadKey: `sealed:${msg.threadId}`,
     title: ctx.threadIds.get(msg.threadId) || envelope?.thread || 'Sealed thread',
-    text: envelope ? envelope.body : msg.plaintext,
+    text,
     from: envelope?.from ?? null,
     sealed: true,
     projectId: null,
     rumorId: msg.rumorId,
     parentId: msg.parentId,
+    grantRequest,
+    gateYes,
   };
 }
 

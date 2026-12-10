@@ -130,3 +130,14 @@ describe('private-thread hand-off is reachable', () => {
     expect(callersOf('<SharePrivateThread', 'SharePrivateThread.tsx').length).toBeGreaterThan(0);
   });
 });
+
+describe('a kit gate request can be answered', () => {
+  // The first version of this button lived in a screen that was later deleted,
+  // and the yes went with it. The send must stay reachable from a screen.
+  it('sendGateYes has a caller outside the threads service', () => {
+    const callers = files.filter(
+      (f) => !f.path.includes(join('services', 'threads')) && !f.path.includes('.test.') && f.text.includes('sendGateYes(')
+    );
+    expect(callers.length, 'sendGateYes exists and no screen calls it: nobody can answer a gate request').toBeGreaterThan(0);
+  });
+});

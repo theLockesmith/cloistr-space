@@ -10,9 +10,14 @@
  * and the envelope's `from` is never promoted to a name. v2 messages nest by
  * the parent pointer sealed inside them (sealedNesting.ts); v1 ones cannot
  * point anywhere and sit at the top level.
+ *
+ * A kit gate request in a private thread shows the request's own signed text
+ * and a Yes button. The yes is an event signed by the user's own signer, sent
+ * as the whole text of a message (gateRequest.ts); only a yes signed by the
+ * signed-in key marks the request answered.
  */
 
-import { useState, useCallback, type ReactNode } from 'react';
+import { useState, useCallback, useMemo, type ReactNode } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 import { useHeadlessAdapters } from '@/services/nostr';
 import {
@@ -24,6 +29,8 @@ import {
   type StandaloneThread,
 } from '@/services/threads';
 import { nestMessages, type MessageNode } from '@/services/threads/sealedNesting';
+import type { GateRequest, GateYesSigner } from '@/services/threads/gateRequest';
+import { useAuth } from '@/components/auth/AuthProvider';
 import { UnverifiedSender, shortNpub } from './sealedParts';
 
 type Node = PublicThreadItem['thread']['replies'][number];
@@ -177,7 +184,21 @@ export function PrivateThreadDetail({ thread, onBack }: { thread: StandaloneThre
   const { pubkey } = useAuthStore();
   const keyStore = useThreadKeyStore();
   const { sendMessage, canPublish } = useBucketWriter();
+  const { signer } = useAuth();
   const threadPk = thread.threadKey.slice('sealed:'.length);
+
+  // Requests the signed-in key has already said a signed yes to. Anyone's
+  // yes is shown as what it is, but only your own one stops asking you.
+  const answeredByMe = useMemo(
+    () =>
+      new Set(
+        thread.messages
+          .filter((m) => m.gateYes && pubkey && m.gateYes.signer === pubkey)
+          .map((m) => m.gateYes!.requestId),
+      ),
+    [thread.messages, pubkey],
+  );
+  const gate: GateContext = { answeredByMe, signer, threadPk };
 
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -208,7 +229,7 @@ export function PrivateThreadDetail({ thread, onBack }: { thread: StandaloneThre
       <ol className="space-y-2">
         {nestMessages(thread.messages).map((node) => (
           <li key={node.id}>
-            <SealedReplyTree node={node} />
+            <SealedReplyTree node={node} gate={gate} />
           </li>
         ))}
       </ol>
@@ -258,19 +279,101 @@ function ReplyTree({ node, onSelect }: { node: Node; onSelect?: (n: Node) => voi
   );
 }
 
-function SealedReplyTree({ node }: { node: MessageNode }) {
+interface GateContext {
+  answeredByMe: Set<string>;
+  signer: GateYesSigner | null;
+  threadPk: string;
+}
+
+function SealedReplyTree({ node, gate }: { node: MessageNode; gate: GateContext }) {
+  const request = node.grantRequest;
   return (
     // Same indent as the public tree: capped so a deep thread stays readable on mobile.
     <div style={{ marginLeft: `${Math.min(node.depth, 4) * 16}px` }} className="space-y-2">
       <Message
-        author={<UnverifiedSender pubkeyHex={node.pubkey} />}
+        // A signed yes names the key that signed it, so it is not "unverified".
+        author={node.gateYes ? shortNpub(node.gateYes.signer) : <UnverifiedSender pubkeyHex={node.pubkey} />}
         createdAt={node.createdAt}
         approx={node.approxTime === true}
-        text={node.text}
-      />
+        text={request ? null : node.text}
+      >
+        {request && (
+          <GateRequestCard
+            request={request}
+            answered={gate.answeredByMe.has(request.id)}
+            signer={gate.signer}
+            threadPk={gate.threadPk}
+          />
+        )}
+      </Message>
       {node.replies.map((child) => (
-        <SealedReplyTree key={child.id} node={child} />
+        <SealedReplyTree key={child.id} node={child} gate={gate} />
       ))}
+    </div>
+  );
+}
+
+/**
+ * A kit gate asking the user to let one exact change through. Shows the
+ * request's own signed text, never the envelope body around it: the yes signs
+ * the request's id, and the id covers that text, so it is what is approved.
+ */
+function GateRequestCard({
+  request,
+  answered,
+  signer,
+  threadPk,
+}: {
+  request: GateRequest;
+  answered: boolean;
+  signer: GateYesSigner | null;
+  threadPk: string;
+}) {
+  const keyStore = useThreadKeyStore();
+  const { sendGateYes, canPublish } = useBucketWriter();
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const sayYes = useCallback(async () => {
+    const secret = keyStore.exportHex(threadPk);
+    if (!signer || !secret || busy) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await sendGateYes(signer, request.id, secret);
+      setSent(true);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not send your yes');
+    } finally {
+      setBusy(false);
+    }
+  }, [keyStore, threadPk, signer, busy, sendGateYes, request.id]);
+
+  return (
+    <div className="mt-1 text-sm text-cloistr-light">
+      <p className="whitespace-pre-wrap break-words">{request.text}</p>
+      {answered || sent ? (
+        <p className="mt-2 text-xs text-cloistr-light/60">
+          {answered ? 'You sent a signed yes to this.' : 'Signed yes sent. The gate checks it on the next push.'}
+        </p>
+      ) : (
+        <div className="mt-2">
+          {err && <p className="mb-1 text-xs text-cloistr-error">{err}</p>}
+          {!signer && (
+            <p className="mb-1 text-xs text-cloistr-light/60">
+              Sign in with your own key to answer this. A yes only counts when your own signer signs it.
+            </p>
+          )}
+          <button
+            onClick={() => void sayYes()}
+            disabled={!signer || !canPublish || busy}
+            className="rounded bg-cloistr-primary px-3 py-1 text-xs text-cloistr-dark disabled:opacity-50"
+          >
+            {busy ? 'Signing…' : 'Yes, let this change through'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -281,12 +384,14 @@ function Message({
   approx = false,
   text,
   onReply,
+  children,
 }: {
   author: ReactNode;
   createdAt: number;
   approx?: boolean;
-  text: string;
+  text: string | null;
   onReply?: () => void;
+  children?: ReactNode;
 }) {
   return (
     <div className="rounded border border-cloistr-light/10 bg-cloistr-light/5 p-3">
@@ -294,7 +399,8 @@ function Message({
         <span className="font-mono">{author}</span>
         <SentAt at={createdAt} approx={approx} />
       </div>
-      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-cloistr-light">{text}</p>
+      {text !== null && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-cloistr-light">{text}</p>}
+      {children}
       {onReply && (
         <button onClick={onReply} className="mt-1 text-xs text-cloistr-light/50 hover:text-cloistr-light">
           Reply

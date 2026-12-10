@@ -20,7 +20,8 @@
  * not recompute is dropped rather than shown.
  */
 
-import { verifyEvent, getEventHash, type Event, type UnsignedEvent } from 'nostr-tools';
+import { getEventHash, type Event, type UnsignedEvent } from 'nostr-tools';
+import { verifyFresh } from '@/services/nostr/verifyFresh';
 import { wrapThreadMessageWithKey, type SignedWrap } from './giftWrap';
 
 export const GATE_REQUEST_KIND = 1111;
@@ -53,14 +54,13 @@ function asSignedEvent(value: unknown): Event | null {
   if (!Array.isArray(ev.tags) || !ev.tags.every((t) => Array.isArray(t) && t.every((x) => typeof x === 'string'))) {
     return null;
   }
-  // A clean copy of the seven fields, never the object handed in: nostr-tools
-  // caches a passed check on the event under a symbol, object spread copies
-  // that symbol, and verifyEvent then trusts it -- an event with its sig
-  // swapped after signing passed as verified until this copy was made.
+  // A clean copy of the seven fields, never the object handed in, so what is
+  // returned is exactly what was checked. verifyFresh rebuilds the event again
+  // before checking, which defeats nostr-tools' cached-result symbol.
   const plain = Object.fromEntries(EVENT_FIELDS.map((f) => [f, ev[f]])) as unknown as Event;
   try {
-    // verifyEvent recomputes the id from the fields, then checks the signature.
-    return verifyEvent(plain) ? plain : null;
+    // Recomputes the id from the fields, then checks the signature.
+    return verifyFresh(plain) ? plain : null;
   } catch {
     return null;
   }
