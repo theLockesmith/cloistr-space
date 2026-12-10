@@ -9,6 +9,7 @@ import { useNdk, subscribeOnce, subscribeStream, type NDKEvent } from '@/service
 import { useAuthStore } from '@/stores/authStore';
 import type { Group, GroupMembership, AdminPermission } from '@/types/groups';
 import { GROUP_METADATA_KIND, GROUP_ADMINS_KIND, GROUP_MEMBERS_KIND } from '@/types/groups';
+import { verifyFresh } from '@/services/nostr/verifyFresh';
 import { extractOwnerPrefix } from './ownership';
 
 /** Parse group metadata from kind:39000 event */
@@ -90,6 +91,8 @@ export function useGroups(options: UseGroupsOptions = {}): UseGroupsReturn {
   const groupMetadataRef = useRef<Map<string, Group>>(new Map());
   const memberListsRef = useRef<Map<string, Set<string>>>(new Map());
   const adminListsRef = useRef<Map<string, Map<string, AdminPermission[]>>>(new Map());
+  // The owner's admin-list event in use for each group, to tell newer from older.
+  const adminEventsRef = useRef<Map<string, { createdAt: number; id: string }>>(new Map());
 
   const processGroups = useCallback(() => {
     if (!pubkey) return;
@@ -123,6 +126,46 @@ export function useGroups(options: UseGroupsOptions = {}): UseGroupsReturn {
     setGroups(memberships);
   }, [pubkey]);
 
+  /**
+   * Take in a kind:39001. Threads looks for private-thread keys from these
+   * admins, so where the group id names its owner, only the owner's newest
+   * list counts and its signature is checked here (NDK checks only a sample).
+   * A legacy group has no owner to check against; its lists are merged.
+   */
+  const recordAdminList = useCallback((groupId: string, event: NDKEvent) => {
+    const ownerPrefix = extractOwnerPrefix(groupId);
+    const entries = event.tags
+      .filter((t) => t[0] === 'p' && t[1])
+      .map((t) => [t[1], t.slice(2) as AdminPermission[]] as const);
+
+    if (!ownerPrefix) {
+      adminListsRef.current.set(groupId, new Map([...(adminListsRef.current.get(groupId) ?? []), ...entries]));
+      return;
+    }
+
+    if (!event.pubkey.startsWith(ownerPrefix)) return;
+    // A relay may answer with the owner's list for another of their groups.
+    if (event.tags.find((t) => t[0] === 'd')?.[1] !== groupId) return;
+    const createdAt = event.created_at ?? 0;
+    const held = adminEventsRef.current.get(groupId);
+    // Same tiebreak as trustedWriters.ts, so both agree on who is an admin.
+    if (held && (createdAt < held.createdAt || (createdAt === held.createdAt && event.id <= held.id))) return;
+    if (
+      !event.sig ||
+      !verifyFresh({
+        id: event.id,
+        pubkey: event.pubkey,
+        created_at: createdAt,
+        kind: event.kind ?? 0,
+        tags: event.tags,
+        content: event.content,
+        sig: event.sig,
+      })
+    ) return;
+    adminEventsRef.current.set(groupId, { createdAt, id: event.id });
+    adminListsRef.current.set(groupId, new Map(entries));
+  }, []);
+
   // Fetch group metadata by identifier
   const fetchGroupMetadata = useCallback((groupId: string) => {
     if (!subscribe || !isConnected) return;
@@ -132,6 +175,16 @@ export function useGroups(options: UseGroupsOptions = {}): UseGroupsReturn {
       '#d': [groupId],
       limit: 1,
     };
+    const filters = [filter];
+
+    // The admin list too. The stream below returns only lists that name the
+    // user, so without this a plain member never learns who the admins are, and
+    // never looks for a private-thread key an admin sent them. Not for legacy
+    // groups: anyone can sign a list for one, so asking by id would let a
+    // stranger in.
+    if (extractOwnerPrefix(groupId)) {
+      filters.push({ kinds: [GROUP_ADMINS_KIND as number], '#d': [groupId] });
+    }
 
     // Handlers must be registered AS PART OF subscribing, not attached
     // afterwards. NDK auto-starts inside subscribe(), and this is a one-shot
@@ -148,8 +201,14 @@ export function useGroups(options: UseGroupsOptions = {}): UseGroupsReturn {
     // always in our configured set. Without this, NDK routes to
     // explicitRelayUrls by default (no authors in filter), which happens to
     // be the same relay today but is not guaranteed. See relayRouting.ts.
-    subscribeOnce(subscribe, [filter], {
+    subscribeOnce(subscribe, filters, {
       onEvent: (event: NDKEvent) => {
+        if (event.kind === GROUP_ADMINS_KIND) {
+          recordAdminList(groupId, event);
+          processGroups();
+          return;
+        }
+
         const group = parseGroupEvent(event);
         if (!group) return;
 
@@ -167,7 +226,7 @@ export function useGroups(options: UseGroupsOptions = {}): UseGroupsReturn {
         processGroups();
       },
     }, { relaySet: service?.getOwnRelaySet() });
-  }, [subscribe, service, isConnected, processGroups]);
+  }, [subscribe, service, isConnected, processGroups, recordAdminList]);
 
   const startSubscription = useCallback(() => {
     if (!subscribe || !isConnected || !pubkey) {
@@ -180,6 +239,7 @@ export function useGroups(options: UseGroupsOptions = {}): UseGroupsReturn {
     groupMetadataRef.current.clear();
     memberListsRef.current.clear();
     adminListsRef.current.clear();
+    adminEventsRef.current.clear();
 
     setIsLoading(true);
     setError(null);
@@ -240,17 +300,7 @@ export function useGroups(options: UseGroupsOptions = {}): UseGroupsReturn {
             .filter((t) => t[0] === 'p')
             .forEach((t) => memberListsRef.current.get(dTag)?.add(t[1]));
         } else if (event.kind === GROUP_ADMINS_KIND) {
-          // Track admin lists with permissions
-          if (!adminListsRef.current.has(dTag)) {
-            adminListsRef.current.set(dTag, new Map());
-          }
-          // Add admins with their permissions
-          event.tags
-            .filter((t) => t[0] === 'p')
-            .forEach((t) => {
-              const perms = t.slice(2) as AdminPermission[];
-              adminListsRef.current.get(dTag)?.set(t[1], perms);
-            });
+          recordAdminList(dTag, event);
         }
 
         // Now fetch group metadata for any new groups
@@ -280,7 +330,7 @@ export function useGroups(options: UseGroupsOptions = {}): UseGroupsReturn {
       setError(err instanceof Error ? err.message : 'Failed to fetch groups');
       setIsLoading(false);
     }
-  }, [subscribe, service, isConnected, pubkey, processGroups, fetchGroupMetadata]);
+  }, [subscribe, service, isConnected, pubkey, processGroups, recordAdminList, fetchGroupMetadata]);
 
   // Auto-subscribe on mount - use startSubscription directly but include it in deps
   // The subscription is idempotent (cleans up previous before starting new)
