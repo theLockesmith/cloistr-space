@@ -156,3 +156,8 @@ build:
 smoke-test:
   extends: .smoke-test
   needs: ["build"]
+  variables:
+    # @cloistr/ui takes baseDomain from config, else from a *.cloistr.xyz
+    # hostname. The smoke container is reached as appundertest, so give it, to
+    # match the image's other defaults. Job variables reach the container.
+    CLOISTR_BASE_DOMAIN: "cloistr.xyz"
