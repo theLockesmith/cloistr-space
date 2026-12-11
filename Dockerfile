@@ -22,24 +22,25 @@ COPY dist /usr/share/nginx/html
 # image's envsubst step, which is what fills in /config.js.
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 
-# Production values as defaults: a deployment that sets nothing IS production,
-# structurally. Staging overrides these per environment at deploy time.
-# CLOISTR_BASE_DOMAIN is empty on purpose: @cloistr/ui derives it from the
-# page's own *.cloistr.xyz hostname, and only needs it set on other hosts. It
-# must still be declared, or /config.js would serve the literal "${...}".
+# NO defaults: the deployment (cloistr-config) sets every address. Declared
+# empty, not left out, because the entrypoint substitutes only variables that
+# exist; an undeclared one would be served as the literal "${...}".
+# With an address empty, Space shows an error naming it and connects to nothing.
+# CLOISTR_BASE_DOMAIN may stay empty on a Cloistr hostname: @cloistr/ui derives
+# it there, and needs it set only on other hosts.
 # NGINX_ENVSUBST_FILTER is not optional: without it envsubst also replaces
 # nginx's own variables such as $uri.
-ENV CLOISTR_RELAY_URL=wss://relay.cloistr.xyz \
-    CLOISTR_SIGNER_URL=https://signer.cloistr.xyz \
-    CLOISTR_BLOSSOM_URL=https://files.cloistr.xyz \
-    CLOISTR_DISCOVERY_URL=https://discover.cloistr.xyz \
-    CLOISTR_APP_URL=https://space.cloistr.xyz \
-    CLOISTR_STASH_URL=https://stash.cloistr.xyz \
-    CLOISTR_TASKS_URL=https://tasks.cloistr.xyz \
-    CLOISTR_DOCS_URL=https://docs.cloistr.xyz \
-    CLOISTR_DOCS_API_URL=https://docs-api.cloistr.xyz \
-    CLOISTR_ENVIRONMENT=production \
-    CLOISTR_BASE_DOMAIN= \
+ENV CLOISTR_RELAY_URL="" \
+    CLOISTR_SIGNER_URL="" \
+    CLOISTR_BLOSSOM_URL="" \
+    CLOISTR_DISCOVERY_URL="" \
+    CLOISTR_APP_URL="" \
+    CLOISTR_STASH_URL="" \
+    CLOISTR_TASKS_URL="" \
+    CLOISTR_DOCS_URL="" \
+    CLOISTR_DOCS_API_URL="" \
+    CLOISTR_ENVIRONMENT="" \
+    CLOISTR_BASE_DOMAIN="" \
     NGINX_ENVSUBST_FILTER=^CLOISTR_
 
 EXPOSE 8080
