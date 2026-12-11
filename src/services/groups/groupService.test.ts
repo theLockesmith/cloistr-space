@@ -227,6 +227,32 @@ describe('groupService', () => {
     });
   });
 
+  describe('addGroupMember after the owner hands the group over', () => {
+    // Space's transfer publishes only a kind:39000. Read as "no member list
+    // from the new owner, so no members", the new owner's first add published
+    // a list of one and removed everyone (found 2026-12-11).
+    it('keeps the members the old owner listed', async () => {
+      const { addGroupMember } = await import('./groupService');
+      const old = 'ab'.repeat(32);
+      const groupId = `proj-${old.slice(0, 16)}-deadbeef`;
+      const CAROL = 'cd'.repeat(32);
+      const NEWBIE = 'ef'.repeat(32);
+      const ev = (kind: number, pubkey: string, created_at: number, tags: string[][]) =>
+        ({ kind, pubkey, created_at, id: `${created_at}`.padStart(64, '0'), sig: '', content: '', tags: [['d', groupId], ...tags] }) as Event;
+      const relay = createMockRelay();
+      relay.fetch = async () => [
+        ev(GROUP_METADATA_KIND, old, 100, [['name', 'P']]),
+        ev(GROUP_MEMBERS_KIND, old, 150, [['p', old], ['p', CAROL]]),
+        ev(GROUP_METADATA_KIND, old, 200, [['name', 'P'], ['transfer-to', TEST_PUBKEY]]),
+      ];
+
+      expect(await addGroupMember(createMockSigner(), relay, groupId, NEWBIE)).toEqual({ ok: true });
+
+      const listed = relay.published[0].tags.filter((t) => t[0] === 'p').map((t) => t[1]);
+      expect(listed).toEqual([old, CAROL, NEWBIE]);
+    });
+  });
+
   describe('updateGroupMetadata', () => {
     it('refuses a nameless save', async () => {
       const { updateGroupMetadata } = await import('./groupService');

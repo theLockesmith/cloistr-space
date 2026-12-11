@@ -168,8 +168,36 @@ export function resolveOwnership(
   identifier: string,
   events: NDKEvent[]
 ): OwnershipResolution {
+  const walk = walkOwnership(identifier, events);
+  if (!walk) return { status: 'legacy' };
+  return { status: 'owner', ownerPubkey: walk.owner, fromTransfer: walk.previous.length > 0 };
+}
+
+/** An owner who handed the group on, and the created_at of the event that did it. */
+export interface PreviousOwner {
+  owner: string;
+  handedOverAt: number;
+}
+
+/**
+ * Everyone who owned the group before the current owner, newest first, each
+ * with the time they handed it over. Empty for a group never transferred, and
+ * for a legacy identifier.
+ *
+ * Space's transfer publishes only a kind:39000, so the lists a group had are
+ * still signed by the previous owner and their admins. trustedWriters.ts
+ * needs to know who those were, and until when, to keep reading them.
+ */
+export function previousOwners(identifier: string, events: NDKEvent[]): PreviousOwner[] {
+  return walkOwnership(identifier, events)?.previous ?? [];
+}
+
+function walkOwnership(
+  identifier: string,
+  events: NDKEvent[]
+): { owner: string; previous: PreviousOwner[] } | null {
   const prefix = extractOwnerPrefix(identifier);
-  if (!prefix) return { status: 'legacy' };
+  if (!prefix) return null;
 
   // Find the creator's events: pubkeys starting with the embedded prefix.
   // ~2^64 secp256k1 scalar multiplications are needed to find a pubkey sharing
@@ -177,14 +205,14 @@ export function resolveOwnership(
   // indicate a collision attack; take the first — the attacker already bore
   // that cost.
   const creatorEvents = events.filter((e) => e.pubkey.startsWith(prefix));
-  if (creatorEvents.length === 0) return { status: 'legacy' };
+  if (creatorEvents.length === 0) return null;
 
   // The creator's full pubkey (read from their event, confirmed by the prefix).
   const creatorPubkey = creatorEvents[0].pubkey;
 
   // Walk the transfer chain from the creator forward.
   let currentOwner = creatorPubkey;
-  let fromTransfer = false;
+  const previous: PreviousOwner[] = [];
   const visited = new Set<string>();
 
   for (let i = 0; i < MAX_TRANSFER_DEPTH; i++) {
@@ -209,11 +237,11 @@ export function resolveOwnership(
     const transferTag = latest.tags.find((t) => t[0] === TRANSFER_TAG && t[1]);
     if (!transferTag) break;
 
+    previous.unshift({ owner: currentOwner, handedOverAt: latest.created_at ?? 0 });
     currentOwner = transferTag[1];
-    fromTransfer = true;
   }
 
-  return { status: 'owner', ownerPubkey: currentOwner, fromTransfer };
+  return { owner: currentOwner, previous };
 }
 
 /**
