@@ -14,7 +14,8 @@
   <body>
     <div id="root"></div>
     <!-- Runtime service config, before the bundle: modules read it on import,
-         so a fetch would race. 404s harmlessly under the dev server. -->
+         so a fetch would race. The dev server's copy comes from
+         vite.config.ts. Without it Space refuses to start. -->
     <script src="/config.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>

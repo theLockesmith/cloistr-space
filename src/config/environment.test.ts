@@ -1,9 +1,10 @@
 /**
  * Space's service addresses come from runtime configuration (the image's
- * /config.js) first, so one image serves production and staging.
+ * /config.js), so one image serves production and staging.
  *
- * The test that protects the live service is the first one: with no runtime
- * configuration, every address is production.
+ * Space never guesses an address. With one missing it refuses to start and says
+ * which, because a staging page that quietly fell back to production would read
+ * and write real users' data.
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -15,21 +16,20 @@ async function loadWith(runtime: Record<string, unknown> | undefined) {
   return (await import('./environment')).config;
 }
 
+const banner = () => document.getElementById('cloistr-config-error');
+
 afterEach(() => {
   delete window.__CLOISTR_CONFIG__;
+  banner()?.remove();
 });
 
 describe('config with no runtime configuration', () => {
-  it('is production, everywhere', async () => {
-    const config = await loadWith(undefined);
-    expect(config.environment).toBe('production');
-    expect(config.relayUrl).toBe('wss://relay.cloistr.xyz');
-    expect(config.signerUrl).toBe('https://signer.cloistr.xyz');
-    expect(config.blossomApiUrl).toBe('https://files.cloistr.xyz');
-    expect(config.discoveryApiUrl).toBe('https://discover.cloistr.xyz/api');
-    expect(config.driveApiUrl).toBe('https://stash.cloistr.xyz');
-    expect(config.docsApiUrl).toBe('https://docs-api.cloistr.xyz');
-    expect(config.tasksUrl).toBe('https://tasks.cloistr.xyz');
+  it('refuses to start and says so on the page, rather than using production', async () => {
+    await expect(loadWith(undefined)).rejects.toMatchObject({
+      name: 'RuntimeConfigError',
+      keys: ['relayUrl', 'blossomUrl', 'discoveryUrl', 'signerUrl', 'environment'],
+    });
+    expect(banner()?.textContent).toContain('relayUrl');
   });
 });
 
@@ -69,9 +69,32 @@ describe('config with staging runtime configuration', () => {
     expect(prodHosts).toEqual([]);
   });
 
-  it('treats an empty runtime value as unset, so blank env vars fall back to production', async () => {
-    const config = await loadWith({ relayUrl: '', services: { files: '' } });
-    expect(config.relayUrl).toBe('wss://relay.cloistr.xyz');
-    expect(config.driveApiUrl).toBe('https://stash.cloistr.xyz');
+  it('treats an empty shared address as missing, and refuses', async () => {
+    await expect(loadWith({ ...staging, relayUrl: '' })).rejects.toMatchObject({
+      name: 'RuntimeConfigError',
+      keys: ['relayUrl'],
+    });
+  });
+
+  it.each(['files', 'docs-api', 'tasks'])(
+    'refuses, naming it on the page, when the %s address is empty or absent',
+    async (id) => {
+      const without: Record<string, string> = { ...staging.services };
+      delete without[id];
+      for (const services of [{ ...staging.services, [id]: '' }, without]) {
+        banner()?.remove();
+        await expect(loadWith({ ...staging, services })).rejects.toMatchObject({
+          name: 'RuntimeConfigError',
+          keys: [`services.${id}`],
+        });
+        expect(banner()?.textContent).toContain(`services.${id}`);
+      }
+    },
+  );
+
+  it('names every missing service address at once', async () => {
+    await expect(loadWith({ ...staging, services: {} })).rejects.toMatchObject({
+      keys: ['services.files', 'services.docs-api', 'services.tasks'],
+    });
   });
 });

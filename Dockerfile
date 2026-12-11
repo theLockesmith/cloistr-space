@@ -24,6 +24,9 @@ COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 
 # Production values as defaults: a deployment that sets nothing IS production,
 # structurally. Staging overrides these per environment at deploy time.
+# CLOISTR_BASE_DOMAIN is empty on purpose: @cloistr/ui derives it from the
+# page's own *.cloistr.xyz hostname, and only needs it set on other hosts. It
+# must still be declared, or /config.js would serve the literal "${...}".
 # NGINX_ENVSUBST_FILTER is not optional: without it envsubst also replaces
 # nginx's own variables such as $uri.
 ENV CLOISTR_RELAY_URL=wss://relay.cloistr.xyz \
@@ -36,6 +39,7 @@ ENV CLOISTR_RELAY_URL=wss://relay.cloistr.xyz \
     CLOISTR_DOCS_URL=https://docs.cloistr.xyz \
     CLOISTR_DOCS_API_URL=https://docs-api.cloistr.xyz \
     CLOISTR_ENVIRONMENT=production \
+    CLOISTR_BASE_DOMAIN= \
     NGINX_ENVSUBST_FILTER=^CLOISTR_
 
 EXPOSE 8080

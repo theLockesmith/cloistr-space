@@ -3,24 +3,49 @@
  * staging.
  *
  * Order, highest first: runtime configuration the container writes to
- * /config.js (window.__CLOISTR_CONFIG__), then the build-time VITE_* variable,
- * then the production default. Through @cloistr/collab-common's shared reader,
- * so every Cloistr frontend resolves the same way. See that package's
- * docs/runtime-config-adoption.md.
+ * /config.js (window.__CLOISTR_CONFIG__), then the build-time VITE_* variable.
+ * There is no third step. An address in neither place throws
+ * RuntimeConfigError and names itself in a banner on the page, because a
+ * staging page that fell back to production would do so silently.
+ * environment.test.ts pins it.
  *
- * With no runtime configuration every value is production, which is what makes
- * adopting this a non-change for the live service. environment.test.ts pins it.
+ * The shared addresses are checked by @cloistr/collab-common's reader; the
+ * per-service ones only Space needs are checked here, the same way.
  */
 
-import { getRuntimeConfig, getServiceConfig } from '@cloistr/collab-common/config';
+import { RuntimeConfigError, getServiceConfig } from '@cloistr/collab-common/config';
 
 const service = getServiceConfig();
-const runtime = getRuntimeConfig();
 
-/** A per-service override from runtime config, ignoring blanks. */
-function override(id: string): string | undefined {
-  const value = service.services[id];
-  return typeof value === 'string' && value !== '' ? value : undefined;
+const missing: string[] = [];
+
+/** A per-service address. A blank value counts as missing. */
+function serviceUrl(id: string, buildTime?: string): string {
+  const value = service.services[id] || buildTime;
+  if (!value) missing.push(`services.${id}`);
+  return value ?? '';
+}
+
+// Keyed 'files' to match the shared nav catalog's id for Stash.
+const driveApiUrl = serviceUrl('files', import.meta.env.VITE_DRIVE_API);
+const docsApiUrl = serviceUrl('docs-api', import.meta.env.VITE_DOCS_API);
+const tasksUrl = serviceUrl('tasks');
+
+if (missing.length > 0) {
+  // The shared reader's banner is not exported. Same element id and look, so a
+  // page never shows two. It cannot already exist: getServiceConfig() above
+  // throws when it shows one.
+  const el = document.createElement('div');
+  el.id = 'cloistr-config-error';
+  el.setAttribute('role', 'alert');
+  el.style.cssText =
+    'position:fixed;top:0;left:0;right:0;z-index:2147483647;padding:12px 16px;' +
+    'background:#7f1d1d;color:#fff;font:14px/1.4 system-ui,sans-serif;';
+  el.textContent =
+    `This page is not configured: /config.js is missing ${missing.join(', ')}. ` +
+    'It will not connect to any server until that is fixed.';
+  document.body.appendChild(el);
+  throw new RuntimeConfigError(missing);
 }
 
 export const config = {
@@ -32,32 +57,21 @@ export const config = {
   // Cloistr services
   signerUrl: service.signerUrl,
 
-  // The reader's own file-host default is a public third-party host, not ours,
-  // so Space keeps its own production fallback when nothing is configured.
-  blossomApiUrl:
-    runtime.blossomUrl ||
-    import.meta.env.VITE_BLOSSOM_URL ||
-    import.meta.env.VITE_BLOSSOM_API ||
-    'https://files.cloistr.xyz',
+  blossomApiUrl: service.blossomUrl,
 
   discoveryApiUrl: import.meta.env.VITE_DISCOVERY_API ?? `${service.discoveryUrl.replace(/\/$/, '')}/api`,
 
-  // Drive/Stash is served at stash.cloistr.xyz. drive-api.cloistr.xyz has never
-  // existed -- it is NXDOMAIN -- so this default produced a NetworkError on
-  // every drive call rather than a clean failure, which is why the activity
-  // dashboard's file widgets read as "no files" instead of as an error.
-  // Verified 2026-08-27: stash.cloistr.xyz answers 200 on /health, /api/files
-  // and /api/quota with the shapes the DriveClient mappers expect.
-  // Keyed 'files' to match the shared nav catalog's id for Stash.
-  driveApiUrl: override('files') ?? import.meta.env.VITE_DRIVE_API ?? 'https://stash.cloistr.xyz',
+  // Drive/Stash is served at stash.<domain>. drive-api.<domain> has never
+  // existed.
+  driveApiUrl,
 
-  docsApiUrl: override('docs-api') ?? import.meta.env.VITE_DOCS_API ?? 'https://docs-api.cloistr.xyz',
+  docsApiUrl,
 
   // Other apps Space hands off to.
-  tasksUrl: override('tasks') ?? 'https://tasks.cloistr.xyz',
+  tasksUrl,
 
   /** This app's own public URL, for links it generates about itself. */
-  appUrl: service.appUrl ?? (typeof window !== 'undefined' ? window.location.origin : 'https://space.cloistr.xyz'),
+  appUrl: service.appUrl ?? window.location.origin,
 
   // Thread handoff granters (comma-separated hex pubkeys)
   threadGranters: ((import.meta.env.VITE_THREAD_GRANTERS as string | undefined) ?? '3331f3b0599a6381d65c9b90b85516161dc303d28a9111fafbb64c74d501fae4')

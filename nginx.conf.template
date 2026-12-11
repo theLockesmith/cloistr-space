@@ -21,7 +21,7 @@ server {
         access_log off;
         default_type application/javascript;
         add_header Cache-Control "no-store" always;
-        return 200 'window.__CLOISTR_CONFIG__={"relayUrl":"${CLOISTR_RELAY_URL}","blossomUrl":"${CLOISTR_BLOSSOM_URL}","discoveryUrl":"${CLOISTR_DISCOVERY_URL}","signerUrl":"${CLOISTR_SIGNER_URL}","appUrl":"${CLOISTR_APP_URL}","environment":"${CLOISTR_ENVIRONMENT}","services":{"files":"${CLOISTR_STASH_URL}","tasks":"${CLOISTR_TASKS_URL}","docs":"${CLOISTR_DOCS_URL}","docs-api":"${CLOISTR_DOCS_API_URL}"}};';
+        return 200 'window.__CLOISTR_CONFIG__={"relayUrl":"${CLOISTR_RELAY_URL}","blossomUrl":"${CLOISTR_BLOSSOM_URL}","discoveryUrl":"${CLOISTR_DISCOVERY_URL}","signerUrl":"${CLOISTR_SIGNER_URL}","appUrl":"${CLOISTR_APP_URL}","environment":"${CLOISTR_ENVIRONMENT}","baseDomain":"${CLOISTR_BASE_DOMAIN}","services":{"files":"${CLOISTR_STASH_URL}","tasks":"${CLOISTR_TASKS_URL}","docs":"${CLOISTR_DOCS_URL}","docs-api":"${CLOISTR_DOCS_API_URL}"}};';
     }
 
     # Cache static assets
