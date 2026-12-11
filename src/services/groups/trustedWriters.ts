@@ -36,6 +36,22 @@
  *   member list      <- the latest kind:39002 signed by the owner, or by an
  *                       admin the owner's list grants add-user/remove-user
  *
+ * ## After a transfer
+ *
+ * Space's transfer publishes only a kind:39000 naming the successor. The
+ * member list stays as the previous owner's era wrote it until the new owner
+ * edits it, so until they do, the members are the latest list written in the
+ * previous era by its writers, dated no later than the hand-over. (Read as "the
+ * new owner has no list, so no members", every transferred group was empty and
+ * the new owner's first add removed everyone.)
+ *
+ * The admin list is NOT carried over: it stays owner-only, so the new owner
+ * is the only admin until they write one.
+ *
+ * A previous owner can backdate a list into their own era. That grants them
+ * nothing they lack: the latest kind:39000 decides a hand-over, so they can
+ * take the group back outright, and the new owner's first list supersedes it.
+ *
  * ## Deliberate narrowing: the admin list is owner-only
  *
  * An admin holding add-permission/remove-permission can no longer write the
@@ -62,7 +78,7 @@
 import type { NDKEvent } from '@nostr-dev-kit/ndk';
 import type { AdminPermission } from '@/types/groups';
 import { GROUP_ADMINS_KIND, GROUP_MEMBERS_KIND, GROUP_METADATA_KIND } from '@/types/groups';
-import { resolveOwnership } from './ownership';
+import { resolveOwnership, previousOwners } from './ownership';
 
 /** Permissions that make an admin a trusted writer of the MEMBER list. */
 const MEMBER_WRITE_PERMISSIONS: AdminPermission[] = ['add-user', 'remove-user'];
@@ -86,8 +102,20 @@ export type TrustedWriters =
       admins: AdminEntry[];
       /** Pubkeys whose kind:39002 is authoritative: owner + member-managing admins. */
       memberWriters: Set<string>;
+      /**
+       * Each previous owner's era, newest first: who could write the member
+       * list then, and until when. Read only while the current era has no list.
+       */
+      pastEras: PastEra[];
     }
   | { status: 'unverifiable' };
+
+export interface PastEra {
+  owner: string;
+  /** created_at of the hand-over. A list dated later is not of this era. */
+  until: number;
+  memberWriters: Set<string>;
+}
 
 /**
  * The newest event among a set of authors.
@@ -143,14 +171,31 @@ export function resolveTrustedWriters(identifier: string, events: NDKEvent[]): T
   // Owner-only, by design. See the file comment.
   const admins = parseAdminEntries(latestFrom(adminEvents, new Set([owner])));
 
-  const memberWriters = new Set<string>([owner]);
+  const pastEras = previousOwners(identifier, metadata).map(({ owner: was, handedOverAt }) => ({
+    owner: was,
+    until: handedOverAt,
+    memberWriters: memberWritersOf(
+      was,
+      parseAdminEntries(latestFrom(datedBy(adminEvents, handedOverAt), new Set([was])))
+    ),
+  }));
+
+  return { status: 'resolved', owner, admins, memberWriters: memberWritersOf(owner, admins), pastEras };
+}
+
+/** The owner, plus each admin allowed to add or remove members. */
+function memberWritersOf(owner: string, admins: AdminEntry[]): Set<string> {
+  const writers = new Set<string>([owner]);
   for (const entry of admins) {
     if (entry.permissions.some((p) => MEMBER_WRITE_PERMISSIONS.includes(p))) {
-      memberWriters.add(entry.pubkey);
+      writers.add(entry.pubkey);
     }
   }
+  return writers;
+}
 
-  return { status: 'resolved', owner, admins, memberWriters };
+function datedBy(events: NDKEvent[], until: number): NDKEvent[] {
+  return events.filter((e) => (e.created_at ?? 0) <= until);
 }
 
 /**
@@ -166,5 +211,14 @@ export function authoritativeMembers(
 ): string[] | null {
   if (writers.status !== 'resolved') return null;
   const memberEvents = events.filter((e) => e.kind === GROUP_MEMBERS_KIND);
-  return parseMemberPubkeys(latestFrom(memberEvents, writers.memberWriters));
+  const current = latestFrom(memberEvents, writers.memberWriters);
+  if (current) return parseMemberPubkeys(current);
+
+  // The new owner has not written a list yet: the group still has the members
+  // its previous era listed. See "After a transfer" above.
+  for (const era of writers.pastEras) {
+    const list = latestFrom(datedBy(memberEvents, era.until), era.memberWriters);
+    if (list) return parseMemberPubkeys(list);
+  }
+  return [];
 }
