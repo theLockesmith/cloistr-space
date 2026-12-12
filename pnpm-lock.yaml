@@ -18,8 +18,8 @@ importers:
         specifier: ^0.3.1
         version: 0.3.1(typescript@5.9.3)
       '@cloistr/ui':
-        specifier: ^0.52.0
-        version: 0.52.0(@cloistr/auth@1.4.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^0.53.0
+        version: 0.53.0(@cloistr/auth@1.4.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@noble/hashes':
         specifier: ^2.4.0
         version: 2.4.0
@@ -268,6 +268,11 @@ packages:
     peerDependencies:
       react: ^18.3.1
       react-dom: ^18.3.1
+    peerDependenciesMeta:
+      react:
+        optional: true
+      react-dom:
+        optional: true
 
   '@cloistr/tailwind-config@0.1.0':
     resolution: {integrity: sha1-gfdaQxSYEglLTTjzkZjrkmE6GIA=, tarball: https://git.aegis-hq.xyz/api/v4/projects/185/packages/npm/@cloistr/tailwind-config/-/@cloistr/tailwind-config-0.1.0.tgz}
@@ -277,8 +282,8 @@ packages:
   '@cloistr/threads@0.3.1':
     resolution: {integrity: sha1-31Y55+ZsZrOfsY55s2RSp5SAEO0=, tarball: https://git.aegis-hq.xyz/api/v4/projects/325/packages/npm/@cloistr/threads/-/@cloistr/threads-0.3.1.tgz}
 
-  '@cloistr/ui@0.52.0':
-    resolution: {integrity: sha1-UPD55a5ExPGhcP5y2CHuz6atLcI=, tarball: https://git.aegis-hq.xyz/api/v4/projects/59/packages/npm/@cloistr/ui/-/@cloistr/ui-0.52.0.tgz}
+  '@cloistr/ui@0.53.0':
+    resolution: {integrity: sha1-Gqn5ve/UOAq5YPNXdQmUkmerGgY=, tarball: https://git.aegis-hq.xyz/api/v4/projects/59/packages/npm/@cloistr/ui/-/@cloistr/ui-0.53.0.tgz}
     peerDependencies:
       '@cloistr/auth': ^0.2.0 || ^0.3.0 || ^0.4.0 || ^0.5.0 || ^0.6.0 || ^0.7.0 || ^1.0.0 || ^2.0.0
       react: ^18.0.0 || ^19.0.0
@@ -2528,11 +2533,12 @@ snapshots:
       lib0: 0.2.120
       libsodium-wrappers: 0.8.4
       nostr-tools: 2.25.2(typescript@5.9.3)
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
       y-indexeddb: 9.0.12(yjs@13.6.33)
       y-protocols: 1.0.7(yjs@13.6.33)
       yjs: 13.6.33
+    optionalDependencies:
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
     transitivePeerDependencies:
       - typescript
 
@@ -2548,7 +2554,7 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
-  '@cloistr/ui@0.52.0(@cloistr/auth@1.4.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@cloistr/ui@0.53.0(@cloistr/auth@1.4.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@cloistr/auth': 1.4.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)
       '@types/qrcode': 1.5.6
